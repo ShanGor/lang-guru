@@ -66,7 +66,7 @@ function Branding() {
       <span>
         <AudioLines size={24} />
       </span>
-      SpeakMate
+      LangGuru
     </div>
   )
 }
@@ -139,10 +139,8 @@ function Feedback({
   waves: number[][]
 }) {
   return (
-    <section className="feedback">
-      <h2>
-        发音反馈 <b>{score.overall} 分</b>
-      </h2>
+    <section className="feedback" id="pronunciation" tabIndex={-1}>
+      <h2>发音反馈</h2>
       <div className="metrics">
         {Object.entries({
           准确度: score.accuracy,
@@ -453,11 +451,13 @@ function Studio({ user, meta, logout }: { user: User; meta: Meta; logout: () => 
         if (event.type === 'correction') setErrors(event.errors!)
         if (event.type === 'evaluation.result') {
           setScore(event.score!)
+          setState('idle')
           setRunning(false)
           void refresh()
         }
         if (event.type === 'error') {
           if (!chat) stop()
+          if (event.phrase) setCaption(event.phrase)
           setNotice(event.message!)
         }
       },
@@ -633,6 +633,21 @@ function Studio({ user, meta, logout }: { user: User; meta: Meta; logout: () => 
                   <>
                     <div className="counter">
                       <span>{custom ? '专项练习' : index + 1 + ' / ' + cards.length}</span>
+                      {score && (
+                        <button
+                          className="result"
+                          aria-live="polite"
+                          onClick={() => {
+                            const details = document.getElementById('pronunciation')!
+                            details.focus({ preventScroll: true })
+                            details.scrollIntoView({ block: 'start' })
+                          }}
+                        >
+                          <strong>{score.overall} 分</strong>
+                          发音反馈
+                          <ChevronRight size={16} />
+                        </button>
+                      )}
                       <button aria-label="加入复习" onClick={() => review(card.text)}>
                         <Bookmark size={19} />
                       </button>

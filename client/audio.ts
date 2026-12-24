@@ -7,6 +7,7 @@ type Event = {
   value?: string
   text?: string
   message?: string
+  phrase?: string
   errors?: Correction[]
   score?: Score
 }
@@ -22,6 +23,9 @@ export class AudioSession {
   private sequence = 0
   private talking = false
   private silence = 0
+  private noiseFloor = 0
+  private onset = 0
+  private playbackUntil = 0
   private frames = 0
   private preroll: Uint8Array[] = []
   private stopped = false
@@ -64,6 +68,7 @@ export class AudioSession {
     const start = Math.max(this.context.currentTime + 0.015, this.cursor)
     source.start(start)
     this.cursor = start + buffer.duration / rate
+    this.playbackUntil = this.cursor + 0.15
     for (let i = 0; i < samples.length; i += 480)
       this.outputWave.push(Math.max(...samples.subarray(i, i + 480).map(Math.abs)))
   }
@@ -72,6 +77,7 @@ export class AudioSession {
     for (const source of this.sources) source.stop()
     this.sources.clear()
     this.cursor = 0
+    this.playbackUntil = 0
   }
   async listenExample(userId: string, text: string, slow: boolean) {
     this.stopPlayback()
@@ -110,7 +116,7 @@ export class AudioSession {
         channelCount: 1,
         echoCancellation: true,
         noiseSuppression: true,
-        autoGainControl: true,
+        autoGainControl: options.mode === 'practice',
         deviceId: device ? { exact: device } : undefined,
       },
     })
@@ -145,14 +151,31 @@ export class AudioSession {
     this.context.createMediaStreamSource(input).connect(worklet)
     worklet.connect(this.context.destination)
   }
+  private speechStarted(rms: number) {
+    // Each block is 20 ms. Keep the noise estimate stable during speech and
+    // through the short echo tail after the last playback buffer.
+    const playing = this.context.currentTime < this.playbackUntil
+    const threshold = Math.max(playing ? 0.032 : 0.018, this.noiseFloor * (playing ? 3.5 : 2.5))
+    if (rms >= threshold) {
+      this.onset++
+    } else {
+      this.onset = Math.max(0, this.onset - 2)
+      if (!playing && !this.onset) {
+        const rate = rms < this.noiseFloor ? 0.15 : 0.04
+        this.noiseFloor += (rms - this.noiseFloor) * rate
+      }
+    }
+    return this.onset >= (playing ? 11 : 7)
+  }
   private capture(samples: Int16Array, practice: boolean) {
     if (this.stopped || !this.socket || !this.input) return
     const rms = Math.sqrt(samples.reduce((sum, n) => sum + n * n, 0) / samples.length) / 32768
     const bytes = new Uint8Array(samples.buffer)
     if (!this.talking) {
       this.preroll.push(bytes)
-      if (this.preroll.length > 8) this.preroll.shift()
-      if (rms < 0.018) return
+      if (this.preroll.length > (practice ? 8 : 20)) this.preroll.shift()
+      if (practice ? rms < 0.018 : !this.speechStarted(rms)) return
+      this.onset = 0
       this.stopPlayback()
       if (this.turn) this.socket.send(JSON.stringify({ type: 'interrupt', turnId: this.turn }))
       this.turn++
@@ -164,7 +187,8 @@ export class AudioSession {
       this.preroll = []
     } else this.socket.send(frame(1, this.turn, this.sequence++, bytes))
     this.inputWave.push(Math.min(1, rms * 5))
-    this.silence = rms < 0.012 ? this.silence + 1 : 0
+    const quietThreshold = practice ? 0.012 : Math.max(0.012, this.noiseFloor * 1.5)
+    this.silence = rms < quietThreshold ? this.silence + 1 : 0
     if (this.silence >= 18 || ++this.frames >= 950) {
       this.talking = false
       this.socket.send(JSON.stringify({ type: 'audio.commit', turnId: this.turn }))

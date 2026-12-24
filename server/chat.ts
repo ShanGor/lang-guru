@@ -61,6 +61,29 @@ function transcribe(signal: AbortSignal, partial: (text: string) => void) {
   }
 }
 
+async function synthesize(
+  phrase: string,
+  prefs: Settings,
+  signal: AbortSignal,
+  send: (type: string, data?: object) => void,
+  audio: (pcm: Buffer) => void,
+  seq: number,
+) {
+  if (signal.aborted) return
+  send('state', { value: 'speaking' })
+  send('tts.audio.start', { seq, sampleRate: 24000, format: 'pcm16le' })
+  try {
+    for await (const pcm of speak(phrase, prefs, signal)) audio(pcm)
+  } catch (error) {
+    send('error', {
+      code: error instanceof Error && error.message === 'TTS_BUSY' ? 'TTS_BUSY' : 'TTS_UNAVAILABLE',
+      message: '语音合成暂不可用，请查看字幕。',
+    })
+  } finally {
+    send('tts.audio.end', { seq })
+  }
+}
+
 async function reply(
   ctx: Context,
   text: string,
@@ -92,22 +115,9 @@ async function reply(
     pending = '',
     seq = 0
   let output = Promise.resolve()
-  const synthesize = (phrase: string) => {
+  const queueSpeech = (phrase: string) => {
     if (!phrase.trim()) return
-    output = output
-      .then(async () => {
-        if (signal.aborted) return
-        send('state', { value: 'speaking' })
-        send('tts.audio.start', { seq: ++seq, sampleRate: 24000, format: 'pcm16le' })
-        for await (const pcm of speak(phrase, prefs, signal)) audio(pcm)
-        send('tts.audio.end', { seq })
-      })
-      .catch((error) =>
-        send('error', {
-          code: error.message === 'TTS_BUSY' ? 'TTS_BUSY' : 'TTS_UNAVAILABLE',
-          message: '语音合成暂不可用，请查看字幕。',
-        }),
-      )
+    output = output.then(() => synthesize(phrase, prefs, signal, send, audio, ++seq))
   }
   try {
     for await (const delta of complete(userId, prefs, messages, signal, sessionId)) {
@@ -116,7 +126,7 @@ async function reply(
       send('llm.text.delta', { text: delta })
       const boundary = pending.search(/[.!?;。！？]|,(?=\s)/)
       if (boundary >= 0 && (boundary > 4 || seq > 0)) {
-        synthesize(pending.slice(0, boundary + 1))
+        queueSpeech(pending.slice(0, boundary + 1))
         pending = pending.slice(boundary + 1)
       }
     }
@@ -131,7 +141,7 @@ async function reply(
     })
   }
   if (!full.trim()) full = pending = 'Tell me more. What happened next?'
-  synthesize(pending)
+  queueSpeech(pending)
   send('llm.text', { text: full })
   await db.query('INSERT INTO messages(user_id,session_id,input,reply) VALUES($1,$2,$3,$4)', [
     userId,
@@ -187,24 +197,27 @@ export function chat(ws: WebSocket, query: Record<string, unknown>) {
         })
     }
     if (!asr) return
+    let audioSeq = 0
+    const audio = (pcm: Buffer) => {
+      if (!signal.aborted && ws.readyState === WebSocket.OPEN) ws.send(frame(2, turn, audioSeq++, pcm))
+    }
+    const prompt = (code: string, message: string, phrase: string) => {
+      emit('error', { code, message, phrase })
+      return synthesize(phrase, context.prefs, signal, emit, audio, 1)
+    }
     void asr
       .finish()
       .then(async (text) => {
         if (signal.aborted) return
-        if (!text) {
-          emit('error', { code: 'EMPTY', message: '没有听清，请再说一次。' })
-          return
-        }
+        if (!text)
+          return prompt('EMPTY', '没有听清，请再说一次。', 'Sorry, I didn’t catch that. Could you say it again?')
         emit('asr.final', { text })
         void correct(context.userId, context.prefs, text, signal, context.sessionId)
           .then((errors) => emit('correction', { errors }))
           .catch(() => emit('correction', { errors: [] }))
-        let audioSeq = 0
-        await reply(context, text, signal, emit, (pcm) => {
-          if (!signal.aborted && ws.readyState === WebSocket.OPEN) ws.send(frame(2, turn, audioSeq++, pcm))
-        })
+        await reply(context, text, signal, emit, audio)
       })
-      .catch(() => emit('error', { code: 'CHAT', message: '语音服务暂不可用，请重试。' }))
+      .catch(() => prompt('CHAT', '语音服务暂不可用，请重试。', 'Sorry, something went wrong. Please try again.'))
       .finally(() => emit('state', { value: 'idle' }))
   }
   async function receive(raw: Buffer, binary: boolean) {

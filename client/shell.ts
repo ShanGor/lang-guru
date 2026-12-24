@@ -46,7 +46,7 @@ function address() {
 }
 async function trust() {
   const fingerprints = native ? await invoke<string[]>('certificate') : []
-  status('信任服务器证书', '请核对 SpeakMate 私有 CA 的 SHA-256 指纹。系统级信任会影响其他应用。')
+  status('信任服务器证书', '请核对 LangGuru 私有 CA 的 SHA-256 指纹。系统级信任会影响其他应用。')
   diagnostics.textContent = server + '\n' + fingerprints.join('\n')
   const instructions =
     platform === 'ios'
@@ -83,7 +83,7 @@ async function loadWeb(manifest: Manifest) {
   }
 }
 async function boot() {
-  status('SpeakMate', '正在连接学习服务器…')
+  status('LangGuru', '正在连接学习服务器…')
   diagnostics.textContent = server
   let meta: Meta
   try {
@@ -100,7 +100,7 @@ async function boot() {
       ' · API ' +
       meta.apiVersion
     if (mode === 'upgrade') {
-      status('需要更新 SpeakMate', '请安装 ' + meta.minShellVersion + ' 或更高版本，然后重新检查。')
+      status('需要更新 LangGuru', '请安装 ' + meta.minShellVersion + ' 或更高版本，然后重新检查。')
       if (meta.updateUrl?.startsWith('https://'))
         button('前往更新', () => window.open(meta.updateUrl, '_blank'))
       button('复制诊断信息', () => navigator.clipboard.writeText(diagnostics.textContent!))
