@@ -1,4 +1,4 @@
-# SpeakMate
+# LangGuru
 
 TypeScript / React client, Node.js gateway, PostgreSQL and Tauri 2. The gateway connects to the existing speech services over loopback. The TypeScript adapter owns the TTS queue and cancellation.
 
@@ -13,12 +13,18 @@ cp -n .env.example .env
 chmod 600 .env
 ```
 
-Fill in the PostgreSQL variables in `.env`. This workspace already has a local configuration for `lang_guru`. Set `DASHSCOPE_API_KEY` and `DASHSCOPE_MODEL` for Bailian. The default endpoint is the OpenAI-compatible DashScope API. Set `DASHSCOPE_URL` to your plan's compatible base URL if required. Alternatively, select Ollama in the app and set `OLLAMA_MODEL`. The client asks for consent before sending transcribed text to Bailian. Without a configured provider, chat uses a fixed practice prompt and correction is unavailable.
+Fill in the PostgreSQL variables in `.env`. This workspace already has a local configuration for `lang_guru`. Set `DASHSCOPE_API_KEY` and `DASHSCOPE_MODEL` for Bailian. The default endpoint is the OpenAI-compatible DashScope API. Set `DASHSCOPE_URL` to your plan's compatible base URL if required. The text model setting offers Bailian, automatic fallback to Ollama, and local Ollama. Set `OLLAMA_MODEL` to an installed chat model. The example uses `qwen3.5:9b` and runs Ollama on the CPU to reserve GPU memory for speech. Automatic fallback retries locally only if Bailian fails before sending any text. The same token budget applies to both providers. The client asks for consent before sending transcribed text to Bailian. Without a configured provider, chat uses a fixed practice prompt and correction is unavailable.
+
+In 设置 → 学习语言, choose English or Mandarin. Mandarin lessons use simplified characters, pinyin and English meanings. Mandarin shadowing compares the local ASR transcript against the target characters. English shadowing uses the phoneme scorer. The selected language filters the daily plan, history and review queue.
+
+In 设置 → 文本模型, select a provider and its model. Choose 本地 Ollama → qwen3.5:2b for the lightweight local model. Automatic fallback lets you select both models. The server defaults apply to accounts with no explicit model selection.
+
+Open 小学全科 to ask Mia questions in Mandarin by voice or text. Select grades 1–6 to adjust the explanation level. The grade is saved per account and changing it starts a new conversation. Follow-ups share the current session until you stop or leave the page. This mode uses the configured text model and local speech services, skips language corrections and groups its questions separately in 学习记录. Model answers can contain errors.
 
 The gateway applies `server/schema.sql` and seeds the content automatically. Create a separate app account with a password of at least eight characters.
 
 ```bash
-read -rs -p 'SpeakMate password ' password
+read -rs -p 'LangGuru password ' password
 printf '%s' "$password" | npm run account -- learner
 unset password
 ```
@@ -114,8 +120,13 @@ The local startup page checks shell and API compatibility before importing the a
 ```bash
 npm test
 npm run build
+npm run benchmark:voice
 cargo check --manifest-path src-tauri/Cargo.toml
 ```
+
+The voice benchmark requires the running gateway and speech services. It sends a fixed sample from local TTS through the normal chat WebSocket, measures time from audio commit to the first PCM frame, and removes its temporary learner data. Only the resulting text goes to Bailian. Set `BENCHMARK_RUNS` to repeat the measurement.
+
+Choose 3D · Mia for the textured depth mesh based on the tutor portrait, or 3D · 自定义 for the stylized avatar and custom GLB files.
 
 The pronunciation scorer uses CPU ONNX inference, eSpeak NG reference phones and CTC sequence alignment. The scores are estimates based on conditional phoneme confidence, timing and energy. Word alignment accuracy, stress scores and thresholds need calibration on a labeled English speech set. The source model is the quantized ONNX Community conversion of `facebook/wav2vec2-lv-60-espeak-cv-ft`. Audio is processed in memory. Only scores and text are retained.
 

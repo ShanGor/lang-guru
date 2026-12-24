@@ -50,7 +50,7 @@ export function grade(
   phones: Target[][],
   heard: Heard[],
   strictness: Settings['strictness'],
-): Score {
+): Extract<Score, { recognized?: undefined }> {
   const target = phones.flat()
   const aligned = align(target, heard)
   const threshold = { child: 55, adult: 70, strict: 85 }[strictness]
@@ -144,6 +144,26 @@ async function reference(words: string[], accent: string, symbols: string[]) {
     }
     return result
   })
+}
+
+export function matchMandarin(text: string, recognized: string): Score {
+  const characters = (value: string) => Array.from(value.replace(/[\p{P}\p{Z}\s]/gu, ''))
+  const target = characters(text)
+  const heard = characters(recognized)
+  if (!target.length || !heard.length) throw Error('No speech detected')
+  const aligned = align(
+    target.map((ipa) => ({ ipa, stressed: false })),
+    heard.map((ipa, frame) => ({ ipa, frame, confidence: 1, energy: 0 })),
+  )
+  const words = target.map((word, i) => ({
+    word,
+    score: aligned[i]?.ipa === word ? 100 : 0,
+    omitted: !aligned[i],
+    phonemes: [],
+  }))
+  const matches = words.filter((item) => item.score === 100).length
+  const overall = Math.round((100 * matches) / Math.max(target.length, heard.length))
+  return { recognized, words, overall }
 }
 
 export async function evaluate(
