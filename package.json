@@ -12,6 +12,7 @@
     "build:native": "npm run build && cargo build --release --manifest-path src-tauri/Cargo.toml",
     "server": "node --env-file-if-exists=.env --import tsx server/index.ts",
     "account": "node --env-file-if-exists=.env --import tsx scripts/account.ts",
+    "benchmark:voice": "node --env-file-if-exists=.env --import tsx scripts/voice-benchmark.ts",
     "test": "tsx --test tests/*.test.ts",
     "tauri": "tauri",
     "model": "tsx scripts/model.ts",

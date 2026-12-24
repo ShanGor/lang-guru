@@ -12,6 +12,12 @@ type Event = {
   score?: Score
 }
 type Socket = Awaited<ReturnType<typeof connect>>
+type SessionOptions = {
+  userId: string
+  mode: string
+  topic: string
+  targetText?: string
+}
 export class AudioSession {
   private context = new AudioContext()
   private analyser = this.context.createAnalyser()
@@ -29,6 +35,8 @@ export class AudioSession {
   private frames = 0
   private preroll: Uint8Array[] = []
   private stopped = false
+  private teacher = false
+  private pendingIdle?: Event
   private demo?: AbortController
   private inputWave: number[] = []
   private outputWave: number[] = []
@@ -63,6 +71,10 @@ export class AudioSession {
     source.onended = () => {
       this.sources.delete(source)
       source.disconnect()
+      if (!this.playing && this.pendingIdle) {
+        this.event(this.pendingIdle)
+        this.pendingIdle = undefined
+      }
     }
     this.sources.add(source)
     const start = Math.max(this.context.currentTime + 0.015, this.cursor)
@@ -73,6 +85,7 @@ export class AudioSession {
       this.outputWave.push(Math.max(...samples.subarray(i, i + 480).map(Math.abs)))
   }
   private stopPlayback() {
+    this.pendingIdle = undefined
     this.demo?.abort()
     for (const source of this.sources) source.stop()
     this.sources.clear()
@@ -97,6 +110,16 @@ export class AudioSession {
     if (this.stopped) return
     if (typeof data === 'string') {
       const event = JSON.parse(data)
+      if (
+        this.teacher &&
+        event.turnId === this.turn &&
+        event.type === 'state' &&
+        event.value === 'idle' &&
+        this.playing
+      ) {
+        this.pendingIdle = event
+        return
+      }
       if (event.turnId === this.turn)
         this.event(event.type === 'evaluation.result' ? { ...event, score: event } : event)
     } else {
@@ -104,13 +127,40 @@ export class AudioSession {
       if (packet.turnId === this.turn) this.play(packet.pcm)
     }
   }
-  async start(
-    options: { userId: string; mode: string; topic: string; targetText?: string },
-    device?: string,
-    speaker?: string,
-  ) {
+  private async open(options: SessionOptions, speaker?: string) {
+    if (this.socket || this.stopped) return
+    this.teacher = options.mode === 'teacher'
     if (speaker && 'setSinkId' in this.context)
       await (this.context as AudioContext & { setSinkId(id: string): Promise<void> }).setSinkId(speaker)
+    const socket = await connect(this.receive, (code) => {
+      if (this.stopped) return
+      if (code === 4001) location.reload()
+      else this.onError('连接中断，请重新连接。')
+    })
+    if (this.stopped) {
+      socket.close()
+      return
+    }
+    this.socket = socket
+    socket.send(
+      JSON.stringify({
+        type: 'session.start',
+        ...options,
+        deviceId: localStorage.device,
+        audioFormat: 'pcm16k',
+      }),
+    )
+  }
+  async ask(userId: string, text: string, speaker?: string) {
+    await this.open({ userId, mode: 'teacher', topic: '小学全科' }, speaker)
+    if (this.stopped) return
+    this.stopPlayback()
+    this.talking = false
+    this.onset = 0
+    this.preroll = []
+    this.socket!.send(JSON.stringify({ type: 'teacher.ask', turnId: ++this.turn, text }))
+  }
+  async start(options: SessionOptions, device?: string, speaker?: string) {
     const input = await navigator.mediaDevices.getUserMedia({
       audio: {
         channelCount: 1,
@@ -126,24 +176,8 @@ export class AudioSession {
     }
     this.input = input
     input.getAudioTracks()[0].onended = () => this.onError('麦克风已断开')
-    const socket = await connect(this.receive, (code) => {
-      if (this.stopped) return
-      if (code === 4001) location.reload()
-      else this.onError('连接中断，请重新连接。')
-    })
-    if (this.stopped) {
-      socket.close()
-      return
-    }
-    this.socket = socket
-    this.socket.send(
-      JSON.stringify({
-        type: 'session.start',
-        ...options,
-        deviceId: localStorage.device,
-        audioFormat: 'pcm16k',
-      }),
-    )
+    await this.open(options, speaker)
+    if (this.stopped) return
     await this.context.audioWorklet.addModule('/capture.js')
     if (this.stopped) return
     const worklet = new AudioWorkletNode(this.context, 'capture')
@@ -189,7 +223,7 @@ export class AudioSession {
     this.inputWave.push(Math.min(1, rms * 5))
     const quietThreshold = practice ? 0.012 : Math.max(0.012, this.noiseFloor * 1.5)
     this.silence = rms < quietThreshold ? this.silence + 1 : 0
-    if (this.silence >= 18 || ++this.frames >= 950) {
+    if (this.silence >= (this.teacher ? 32 : 18) || ++this.frames >= 950) {
       this.talking = false
       this.socket.send(JSON.stringify({ type: 'audio.commit', turnId: this.turn }))
       if (practice) this.releaseMic()

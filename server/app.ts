@@ -4,7 +4,8 @@ import { db, authenticate, history, preferences, plan, record } from './db'
 import { meta, check, bundle } from './version'
 import { correct } from './llm'
 import { example } from './tts'
-import { evaluate } from './pronunciation'
+import { evaluate, matchMandarin } from './pronunciation'
+import { transcribe } from './chat'
 import { settings } from '../shared'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -104,9 +105,9 @@ app.post('/api/review/start', async (req, res) => {
   const id = user.parse(req.body.userId)
   if (req.body.text)
     await db.query(
-      `INSERT INTO reviews(user_id,text) VALUES($1,$2)
-    ON CONFLICT(user_id,text) DO UPDATE SET mastered=false,due=current_date`,
-      [id, target.parse(req.body.text)],
+      `INSERT INTO reviews(user_id,text,language) VALUES($1,$2,$3)
+    ON CONFLICT(user_id,text) DO UPDATE SET mastered=false,due=current_date,language=$3`,
+      [id, target.parse(req.body.text), (await preferences(id)).language],
     )
   res.json((await history(id)).reviews)
 })
@@ -128,8 +129,17 @@ app.post('/api/pronunciation/evaluate', async (req, res) => {
   const id = user.parse(req.body.userId),
     text = target.parse(req.body.targetText)
   const pcm = Buffer.from(z.base64().parse(req.body.audio), 'base64')
-  const score = await evaluate(text, pcm, settings.parse(req.body))
-  await record(id, text, score)
+  const prefs = settings.parse({ ...(await preferences(id)), ...req.body })
+  if (pcm.length < 3200 || pcm.length > 640000 || pcm.length % 2) return res.sendStatus(400)
+  const score =
+    prefs.language === 'zh'
+      ? await (async () => {
+          const asr = transcribe(cancel(res), () => {}, 'zh')
+          asr.write(pcm)
+          return matchMandarin(text, await asr.finish())
+        })()
+      : await evaluate(text, pcm, prefs)
+  await record(id, text, score, prefs.language)
   res.json(score)
 })
 app.post('/api/correction/check', async (req, res) => {

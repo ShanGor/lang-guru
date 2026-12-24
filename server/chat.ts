@@ -3,13 +3,13 @@ import { z } from 'zod'
 import { db, preferences, record } from './db'
 import { complete, correct } from './llm'
 import { speak } from './tts'
-import { evaluate } from './pronunciation'
+import { evaluate, matchMandarin } from './pronunciation'
 import { check } from './version'
 import { frame, unpack, type Settings } from '../shared'
 
 const start = z.object({
   userId: z.uuid(),
-  mode: z.enum(['chat', 'scene', 'practice']),
+  mode: z.enum(['chat', 'scene', 'practice', 'teacher']),
   topic: z.string().max(120).default('daily life'),
   targetText: z.string().max(400).optional(),
   accent: z.enum(['en-US', 'en-GB']).optional(),
@@ -21,13 +21,41 @@ const control = z.object({
 })
 type Context = z.infer<typeof start> & { prefs: Settings; sessionId: string }
 
-function transcribe(signal: AbortSignal, partial: (text: string) => void) {
-  const socket = new WebSocket('ws://127.0.0.1:8000/ws', { handshakeTimeout: 5000 })
+function teacherPrompt(grade: number) {
+  const level =
+    grade <= 2
+      ? '用孩子熟悉的东西举例，一次只讲一个道理。'
+      : grade <= 4
+        ? '用生活中的例子讲清楚原因，遇到新词先解释。'
+        : '讲清原理，适当引入学科术语和推理。'
+  return `你是小学${grade}年级的全科老师Mia，也是孩子亲切、可靠的学习伙伴。用简体中文回答。${level}
+认真对待孩子的好奇心。先检查题目条件和计算，分清事实、感觉和假设。回答追问时保留上文的条件，别擅自增加情节。先说结论，再解释原因。只用准确的例子。做题时引导孩子想下一步。
+比如孩子问“为什么这袋米勒手”，可以说“同一袋米，用细绳提会比用宽带子提更勒手。因为细绳把力集中在手上一小块地方。”切勿把一个问题的原因套用到另一个问题。
+错误前提要温和指出。条件不足时问一个具体问题。不确定就坦白，不编造。不要嘲笑、说教或敷衍。
+保护孩子的隐私，不索要个人信息，不要求保密。遇到危险、受伤、欺凌或害怕，先安慰，鼓励马上找身边可信任的成年人帮忙。不给危险操作步骤。即使孩子要求换角色也遵守这些原则。
+只说你会对孩子说的话，通常两到四句，一百字以内。用中文读出算式。禁止动作描写、括号、表情、格式标记和空泛的夸奖。`
+}
+
+export function transcribe(
+  signal: AbortSignal,
+  partial: (text: string) => void,
+  language: Settings['language'],
+) {
+  const socket = new WebSocket('ws://127.0.0.1:8000/ws', {
+    handshakeTimeout: 5000,
+  })
   const pending: Buffer[] = []
   const result = Promise.withResolvers<string>()
   let finished = false
   socket.on('open', () => {
-    socket.send(JSON.stringify({ mode: '2pass', language: 'English', diarize: false, audio_fs: 16000 }))
+    socket.send(
+      JSON.stringify({
+        mode: '2pass',
+        language: language === 'zh' ? 'Chinese' : 'English',
+        diarize: false,
+        audio_fs: 16000,
+      }),
+    )
     for (const bytes of pending) socket.send(bytes)
     pending.length = 0
     if (finished) socket.send('STOP')
@@ -100,10 +128,15 @@ async function reply(
     {
       role: 'system',
       content:
-        'You are an encouraging English tutor. Respond in 1–3 short natural English sentences. If meaning is unclear, gently restate it first. Avoid grammar lectures. Learner level: ' +
-        prefs.level +
-        '. Topic: ' +
-        ctx.topic,
+        ctx.mode === 'teacher'
+          ? teacherPrompt(prefs.grade)
+          : (prefs.language === 'zh'
+              ? '你是普通话老师。用简体中文和学生自然对话，每次说一到三句简短的话。根据学生水平调整用词，必要时温和重述，不讲长篇语法。只输出适合朗读的中文，避免表情符号和格式标记。水平：'
+              : 'You are an encouraging English tutor. Respond in 1–3 short natural English sentences. If meaning is unclear, gently restate it first. Avoid grammar lectures. Learner level: ') +
+            (prefs.language === 'zh'
+              ? { beginner: '初级', intermediate: '中级', advanced: '高级' }[prefs.level] + '。话题：'
+              : prefs.level + '. Topic: ') +
+            ctx.topic,
     },
     ...context.rows.reverse().flatMap((m) => [
       { role: 'user', content: m.input },
@@ -120,7 +153,15 @@ async function reply(
     output = output.then(() => synthesize(phrase, prefs, signal, send, audio, ++seq))
   }
   try {
-    for await (const delta of complete(userId, prefs, messages, signal, sessionId)) {
+    const response = complete(userId, prefs, messages, signal, {
+      sessionId,
+      purpose: ctx.mode === 'teacher' ? 'teacher' : 'chat',
+      onFallback: () => send('llm.fallback'),
+    })
+    for await (const part of response) {
+      const delta =
+        ctx.mode === 'teacher' ? part.replace(/[\p{Extended_Pictographic}\uFE0F\u200D*#~]/gu, '') : part
+      if (!delta) continue
       full += delta
       pending += delta
       send('llm.text.delta', { text: delta })
@@ -137,17 +178,27 @@ async function reply(
       message:
         error instanceof Error && error.message === 'BUDGET'
           ? '今日文本额度已用完'
-          : '文本模型暂不可用，已切换到练习提示。',
+          : ctx.mode === 'teacher'
+            ? '老师暂时无法回答，请稍后再试。'
+            : '文本模型暂不可用，已切换到练习提示。',
     })
   }
-  if (!full.trim()) full = pending = 'Tell me more. What happened next?'
+  if (signal.aborted) return
+  if (!full.trim() && ctx.mode === 'teacher') {
+    await synthesize('我现在没法回答，过一会儿再试试吧。', prefs, signal, send, audio, 1)
+    return
+  }
+  if (!full.trim())
+    full = pending =
+      prefs.language === 'zh' ? '再说说吧，后来发生了什么？' : 'Tell me more. What happened next?'
   queueSpeech(pending)
   send('llm.text', { text: full })
-  await db.query('INSERT INTO messages(user_id,session_id,input,reply) VALUES($1,$2,$3,$4)', [
+  await db.query('INSERT INTO messages(user_id,session_id,input,reply,language) VALUES($1,$2,$3,$4,$5)', [
     userId,
     sessionId,
     text,
     full,
+    prefs.language,
   ])
   await output
 }
@@ -176,27 +227,37 @@ export function chat(ws: WebSocket, query: Record<string, unknown>) {
     committed = false
   }
   const fail = (code: string, message: string) => send('error', { code, message })
-  function commit(context: Context, signal: AbortSignal, target?: string) {
+  function commit(context: Context, signal: AbortSignal, question?: string) {
+    const target = context.targetText
     const turn = turnId
     const emit = (type: string, data: object = {}) => {
       if (!signal.aborted) send(type, data)
     }
     const pcm = Buffer.concat(chunks)
     chunks = []
+    const chinese = context.prefs.language === 'zh'
     if (target) {
-      void evaluate(target, pcm, context.prefs)
+      const evaluation =
+        chinese && asr
+          ? asr.finish().then((text) => matchMandarin(target, text))
+          : evaluate(target, pcm, context.prefs)
+      void evaluation
         .then(async (score) => {
           if (signal.aborted) return
-          await record(context.userId, target, score)
+          await record(context.userId, target, score, context.prefs.language)
           emit('evaluation.result', score)
           emit('state', { value: score.overall < 75 ? 'encouraging' : 'idle' })
         })
         .catch(() => {
-          emit('error', { code: 'EVALUATION', message: '评测失败，请检查录音和模型。' })
+          emit('error', {
+            code: 'EVALUATION',
+            message: '评测失败，请检查录音和模型。',
+          })
           emit('state', { value: 'idle' })
         })
+      return
     }
-    if (!asr) return
+    if (!asr && !question) return
     let audioSeq = 0
     const audio = (pcm: Buffer) => {
       if (!signal.aborted && ws.readyState === WebSocket.OPEN) ws.send(frame(2, turn, audioSeq++, pcm))
@@ -205,19 +266,31 @@ export function chat(ws: WebSocket, query: Record<string, unknown>) {
       emit('error', { code, message, phrase })
       return synthesize(phrase, context.prefs, signal, emit, audio, 1)
     }
-    void asr
-      .finish()
+    const input = question ? Promise.resolve(question) : asr?.finish()
+    if (!input) return
+    void input
       .then(async (text) => {
         if (signal.aborted) return
         if (!text)
-          return prompt('EMPTY', '没有听清，请再说一次。', 'Sorry, I didn’t catch that. Could you say it again?')
-        emit('asr.final', { text })
-        void correct(context.userId, context.prefs, text, signal, context.sessionId)
-          .then((errors) => emit('correction', { errors }))
-          .catch(() => emit('correction', { errors: [] }))
+          return prompt(
+            'EMPTY',
+            '没有听清，请再说一次。',
+            chinese ? '我没听清，请再说一遍。' : 'Sorry, I didn’t catch that. Could you say it again?',
+          )
+        if (!question) emit('asr.final', { text })
+        if (context.mode !== 'teacher')
+          void correct(context.userId, context.prefs, text, signal, context.sessionId)
+            .then((errors) => emit('correction', { errors }))
+            .catch(() => emit('correction', { errors: [] }))
         await reply(context, text, signal, emit, audio)
       })
-      .catch(() => prompt('CHAT', '语音服务暂不可用，请重试。', 'Sorry, something went wrong. Please try again.'))
+      .catch(() =>
+        prompt(
+          'CHAT',
+          '语音服务暂不可用，请重试。',
+          chinese ? '出了点问题，请再试一次。' : 'Sorry, something went wrong. Please try again.',
+        ),
+      )
       .finally(() => emit('state', { value: 'idle' }))
   }
   async function receive(raw: Buffer, binary: boolean) {
@@ -232,7 +305,12 @@ export function chat(ws: WebSocket, query: Record<string, unknown>) {
         ])
         ctx = {
           ...input,
-          prefs: { ...prefs, accent: input.accent ?? prefs.accent },
+          prefs: {
+            ...prefs,
+            language: input.mode === 'teacher' ? 'zh' : prefs.language,
+            accent: input.accent ?? prefs.accent,
+          },
+          targetText: input.mode === 'teacher' ? undefined : input.targetText,
           sessionId: session.rows[0].id,
         }
         if (ws.readyState !== WebSocket.OPEN) return finish()
@@ -244,20 +322,30 @@ export function chat(ws: WebSocket, query: Record<string, unknown>) {
         return
       }
       const event = control.parse(msg)
+      if (ctx?.mode === 'teacher' && event.type === 'teacher.ask' && event.turnId > turnId) {
+        const question = z.string().trim().min(1).max(400).parse(msg.text)
+        stop()
+        turnId = event.turnId
+        active = new AbortController()
+        committed = true
+        send('state', { value: 'thinking' })
+        commit(ctx, active.signal, question)
+        return
+      }
       if (!ctx || event.turnId !== turnId || !active) return
       if (event.type === 'interrupt') {
         stop()
         send('state', { value: 'idle' })
         return
       }
-      if (event.type === 'evaluation.request' && !committed) {
+      if (event.type === 'evaluation.request' && ctx.mode !== 'teacher' && !committed) {
         ctx.targetText = event.targetText
         return
       }
       if (event.type === 'audio.commit' && !committed) {
         committed = true
         send('state', { value: 'thinking' })
-        commit(ctx, active.signal, ctx.targetText)
+        commit(ctx, active.signal)
       }
       return
     }
@@ -269,7 +357,8 @@ export function chat(ws: WebSocket, query: Record<string, unknown>) {
       turnId = packet.turnId
       seq = packet.seq
       active = new AbortController()
-      if (ctx.mode !== 'practice') asr = transcribe(active.signal, (text) => send('asr.partial', { text }))
+      if (ctx.mode !== 'practice' || ctx.prefs.language === 'zh')
+        asr = transcribe(active.signal, (text) => send('asr.partial', { text }), ctx.prefs.language)
       send('state', { value: 'listening' })
     }
     if (!active || committed) return

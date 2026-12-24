@@ -99,11 +99,15 @@ export async function* speak(text: string, settings: Settings, signal: AbortSign
       body: JSON.stringify({
         text,
         requestId,
-        language: 'English',
+        language: settings.language === 'zh' ? 'Chinese' : 'English',
         instruct:
           'Speak clearly in ' +
-          (settings.accent === 'en-GB' ? 'British' : 'American') +
-          ' English at a ' +
+          (settings.language === 'zh'
+            ? 'Mandarin Chinese'
+            : settings.accent === 'en-GB'
+              ? 'British English'
+              : 'American English') +
+          ' at a ' +
           settings.speed +
           ' pace.',
       }),
@@ -129,7 +133,7 @@ export async function* speak(text: string, settings: Settings, signal: AbortSign
 }
 const cache = new Map<string, Buffer>()
 export async function example(text: string, settings: Settings, signal: AbortSignal) {
-  const key = JSON.stringify([text, settings.accent, settings.speed])
+  const key = JSON.stringify([text, settings.language, settings.accent, settings.speed])
   const cached = cache.get(key)
   if (cached) return cached
   const chunks = []
