@@ -8,7 +8,7 @@ chmod 700 "$state"
 
 asr_dir="${FUNASR_DIR:-$HOME/ai/fun-asr}"
 tts_dir="${TTS_DIR:-$HOME/ai/tts}"
-tls_dir="${SPEAKMATE_TLS_DIR:-$HOME/.config/speakmate/tls}"
+tls_dir="${LANGGURU_TLS_DIR:-$HOME/.config/langguru/tls}"
 
 usage() {
   printf 'Usage: scripts/guru {start|stop|restart|status}\n'
@@ -107,28 +107,28 @@ start_all() {
 
   local gateway_command="cd '$repo' && exec node --env-file-if-exists=.env --import tsx server/index.ts"
   if [[ -s "$tls_dir/ca.crt" && -s "$tls_dir/server.crt" && -s "$tls_dir/server.key" ]]; then
-    gateway_command="cd '$repo' && exec env SPEAKMATE_HOST=0.0.0.0 SPEAKMATE_TLS_DIR='$tls_dir' node --env-file-if-exists=.env --import tsx server/index.ts"
+    gateway_command="cd '$repo' && exec env LANGGURU_HOST=0.0.0.0 LANGGURU_TLS_DIR='$tls_dir' node --env-file-if-exists=.env --import tsx server/index.ts"
   fi
   if pid_of gateway >/dev/null; then
     if [[ -s "$tls_dir/ca.crt" && -s "$tls_dir/server.crt" && -s "$tls_dir/server.key" ]] && ! https_ready; then
       stop_process gateway
       start_process gateway "$gateway_command"
     else
-      printf 'SpeakMate gateway already running\n'
+      printf 'LangGuru gateway already running\n'
     fi
   elif ! curl --silent --max-time 2 http://127.0.0.1:8088/health >/dev/null 2>&1; then
     start_process gateway "$gateway_command"
   else
-    printf 'SpeakMate gateway already running\n'
+    printf 'LangGuru gateway already running\n'
   fi
-  wait_for 'SpeakMate gateway' gateway_ready
+  wait_for 'LangGuru gateway' gateway_ready
 
   if [[ -s "$tls_dir/ca.crt" && -s "$tls_dir/server.crt" && -s "$tls_dir/server.key" ]]; then
-    wait_for 'SpeakMate HTTPS/WSS' https_ready
+    wait_for 'LangGuru HTTPS/WSS' https_ready
   else
     printf 'TLS certificates not found at %s. Gateway is available on 127.0.0.1:8088.\n' "$tls_dir"
   fi
-  printf 'SpeakMate is ready. State and logs are in %s\n' "$state"
+  printf 'LangGuru is ready. State and logs are in %s\n' "$state"
 }
 
 running_port_8000() { running_port 8000; }
@@ -137,7 +137,7 @@ gateway_ready() { running_port 8001 && curl --silent --max-time 2 http://127.0.0
 
 case "${1:-}" in
   start)
-    export SPEAKMATE_ENTRY="$repo/server/index.ts"
+    export LANGGURU_ENTRY="$repo/server/index.ts"
     start_all
     ;;
   stop)
@@ -145,7 +145,7 @@ case "${1:-}" in
     ;;
   restart)
     stop_all
-    export SPEAKMATE_ENTRY="$repo/server/index.ts"
+    export LANGGURU_ENTRY="$repo/server/index.ts"
     start_all
     ;;
   status)

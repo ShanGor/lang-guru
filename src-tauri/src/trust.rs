@@ -13,7 +13,7 @@ pub async fn install_ca(app: AppHandle, server: String) -> Result<()> {
         use tauri_plugin_opener::OpenerExt;
         let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let path = dir.join("SpeakMate.cer");
+        let path = dir.join("LangGuru.cer");
         std::fs::write(&path, cert.as_ref()).map_err(|e| e.to_string())?;
         app.opener()
             .open_path(path.to_string_lossy(), None::<&str>)

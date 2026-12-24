@@ -159,7 +159,7 @@ pub fn run() {
             .setup(|app, api| {
                 use tauri::Manager;
                 app.manage(
-                    api.register_android_plugin("com.languageguru.speakmate", "CertificatePlugin")?,
+                    api.register_android_plugin("com.languageguru.langguru", "CertificatePlugin")?,
                 );
                 Ok(())
             })
@@ -176,5 +176,5 @@ pub fn run() {
             trust::install_ca
         ])
         .run(tauri::generate_context!())
-        .expect("Unable to start SpeakMate")
+        .expect("Unable to start LangGuru")
 }

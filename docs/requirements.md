@@ -1,7 +1,7 @@
 # 英语口语陪练 App 需求文档（PRD）
 
 > 文档版本：v2.4  
-> 产品代号：SpeakMate（暂定）  
+> 产品代号：LangGuru（暂定）  
 > 目标平台：C/S 架构。客户端覆盖 Android / iOS / macOS（Tauri 2 + Web 前端）；服务端为本机 Linux + RTX 5080  
 > 核心技术约束：本地语音链路（Fun-ASR + Qwen3-TTS）部署在服务端，文本对话 LLM 走百炼文本模型（可选本地 LLM 回退），服务端完成发音评测，客户端负责 2D/3D 虚拟人渲染  
 > 既有本地资产：`~/ai/fun-asr`（Fun-ASR 本地 ASR 服务）、`~/ai/tts`（Qwen3-TTS 本地 TTS 服务）、`~/sources/Bifrost-Bridge`（反向代理）、本机 PostgreSQL、Tailscale  

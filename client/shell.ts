@@ -52,7 +52,7 @@ async function trust() {
     platform === 'ios'
       ? '下载 CA 后，前往设置安装描述文件，再到「通用 → 关于本机 → 证书信任设置」启用完全信任。'
       : platform === 'android'
-        ? '在安全设置中安装 CA 证书，选择 SpeakMate.cer。'
+        ? '在安全设置中安装 CA 证书，选择 LangGuru.cer。'
         : '在钥匙串或系统证书管理器中导入证书，核对指纹后设置为信任。'
   const steps = document.createElement('p')
   steps.textContent = instructions
@@ -62,7 +62,7 @@ async function trust() {
   button('重新检查', retry)
 }
 async function loadWeb(manifest: Manifest) {
-  const cache = await globalThis.caches?.open('speakmate-web-' + server).catch(() => undefined)
+  const cache = await globalThis.caches?.open('langguru-web-' + server).catch(() => undefined)
   const result = await resolveBundle(
     manifest,
     async () => {
@@ -82,14 +82,17 @@ async function loadWeb(manifest: Manifest) {
     URL.revokeObjectURL(url)
   }
 }
+async function checkVersion(): Promise<Meta> {
+  const response = await request('/api/version/check', versions)
+  if (!response.ok && response.status !== 426) throw Error()
+  return response.json()
+}
+let mounted = false
 async function boot() {
   status('LangGuru', '正在连接学习服务器…')
   diagnostics.textContent = server
-  let meta: Meta
   try {
-    const response = await request('/api/version/check', versions)
-    if (!response.ok && response.status !== 426) throw Error()
-    meta = await response.json()
+    const meta = await checkVersion()
     const mode = decision(meta)
     diagnostics.textContent =
       server +
@@ -111,7 +114,7 @@ async function boot() {
           ),
         )
       button('备份数据库', () =>
-        download('backup', 'speakmate.dump', 'POST').catch(() => (hint.textContent = '备份失败')),
+        download('backup', 'langguru.dump', 'POST').catch(() => (hint.textContent = '备份失败')),
       )
       button('重新检查', retry)
       return
@@ -122,6 +125,7 @@ async function boot() {
     const app = remote ?? (await import(/* @vite-ignore */ local))
     root.replaceChildren()
     app.mount(root, meta)
+    mounted = true
   } catch (error) {
     if (localStorage.session && localStorage.plan) {
       const cached = document.createElement('p')
@@ -144,6 +148,13 @@ async function boot() {
 }
 window.addEventListener('online', retry)
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) retry()
+  if (document.hidden) return
+  if (!mounted || !native || platform !== 'android') return retry()
+  // Android's permission dialog also triggers visibility changes during getUserMedia.
+  void checkVersion()
+    .then((meta) => {
+      if (decision(meta) !== 'local') retry()
+    })
+    .catch(retry)
 })
 void boot()

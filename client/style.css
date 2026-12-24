@@ -613,8 +613,8 @@ form small {
 }
 @media (max-width: 690px) {
   .bar {
-    padding: 14px 18px;
-    gap: 10px;
+    padding: 6px 14px 10px;
+    gap: 6px;
   }
   .brand {
     font-size: 20px;
@@ -624,13 +624,15 @@ form small {
     height: 34px;
   }
   nav {
-    justify-content: space-between;
-    gap: 0;
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 2px;
   }
   nav button {
     flex-direction: column;
+    min-height: 52px;
     font-size: 12px;
-    padding: 8px 2px;
+    padding: 6px 0;
     gap: 5px;
   }
   .answer {
@@ -640,11 +642,16 @@ form small {
     padding: 9px;
   }
   .account {
-    gap: 4px;
+    gap: 2px;
+  }
+  .account button {
+    width: 48px;
+    height: 48px;
   }
   .account .initial {
-    height: 30px;
-    width: 30px;
+    width: 48px;
+    height: 48px;
+    background: radial-gradient(circle, #e0e8db 17px, transparent 18px);
   }
   main {
     padding: 22px 16px 48px;
@@ -744,9 +751,8 @@ form small {
     font-size: 26px;
   }
 }
-@media (max-width: 360px) {
+@media (max-width: 340px) {
   nav {
-    display: grid;
     grid-template-columns: repeat(3, 1fr);
   }
 }

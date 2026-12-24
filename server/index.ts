@@ -22,8 +22,8 @@ const gateway = createServer(app)
 upgrade(gateway)
 gateway.listen(8088, '127.0.0.1', () => console.log('Gateway ready on 127.0.0.1:8088'))
 tts.listen(8001, '127.0.0.1', () => console.log('TTS adapter ready on 127.0.0.1:8001'))
-if (process.env.SPEAKMATE_TLS_DIR) {
-  const dir = process.env.SPEAKMATE_TLS_DIR
+if (process.env.LANGGURU_TLS_DIR) {
+  const dir = process.env.LANGGURU_TLS_DIR
   const tls = https(
     { key: readFileSync(dir + '/server.key'), cert: readFileSync(dir + '/server.crt') },
     (req, res) => {
@@ -32,5 +32,5 @@ if (process.env.SPEAKMATE_TLS_DIR) {
     },
   )
   upgrade(tls)
-  tls.listen(8443, process.env.SPEAKMATE_HOST ?? '127.0.0.1', () => console.log('HTTPS/WSS ready on 8443'))
+  tls.listen(8443, process.env.LANGGURU_HOST ?? '127.0.0.1', () => console.log('HTTPS/WSS ready on 8443'))
 }

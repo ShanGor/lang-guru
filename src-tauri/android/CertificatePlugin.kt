@@ -1,4 +1,4 @@
-package com.languageguru.speakmate
+package com.languageguru.langguru
 
 import android.app.Activity
 import android.content.Intent
@@ -23,12 +23,12 @@ class CertificatePlugin(private val activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(CertificateArgs::class.java)
         val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             // Android 11+ requires the user to select the root from Settings.
-            val file = java.io.File(activity.getExternalFilesDir(null), "SpeakMate.cer")
+            val file = java.io.File(activity.getExternalFilesDir(null), "LangGuru.cer")
             file.writeBytes(args.der.map { it.toByte() }.toByteArray())
             Intent(Settings.ACTION_SECURITY_SETTINGS)
         } else {
             KeyChain.createInstallIntent().apply {
-                putExtra(KeyChain.EXTRA_NAME, "SpeakMate")
+                putExtra(KeyChain.EXTRA_NAME, "LangGuru")
                 putExtra(KeyChain.EXTRA_CERTIFICATE, args.der.map { it.toByte() }.toByteArray())
             }
         }

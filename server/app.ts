@@ -41,8 +41,8 @@ app.get('/health', async (_, res) => {
   res.json({ postgres, asr, tts, bailianConfigured: !!process.env.DASHSCOPE_API_KEY })
 })
 app.get('/api/ca.mobileconfig', (_req, res) => {
-  if (!process.env.SPEAKMATE_CA_PROFILE) return res.sendStatus(404)
-  res.type('application/x-apple-aspen-config').sendFile(process.env.SPEAKMATE_CA_PROFILE)
+  if (!process.env.LANGGURU_CA_PROFILE) return res.sendStatus(404)
+  res.type('application/x-apple-aspen-config').sendFile(process.env.LANGGURU_CA_PROFILE)
 })
 app.get('/api/meta', (_, res) => res.json(meta))
 app.post('/api/version/check', (req, res) => {

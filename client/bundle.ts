@@ -6,7 +6,7 @@ export async function resolveBundle(
   fetchBytes: () => Promise<ArrayBuffer>,
   cache?: Cache,
 ) {
-  const key = 'https://speakmate.invalid/verified-app'
+  const key = 'https://langguru.invalid/verified-app'
   try {
     const bytes = await fetchBytes()
     if (!(await verify(manifest, bytes))) throw Error('Invalid bundle')

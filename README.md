@@ -55,7 +55,7 @@ scripts/guru restart
 scripts/guru status
 ```
 
-The script starts Fun-ASR on loopback port 8000, Qwen3-TTS on loopback port 8002, the TypeScript gateway and TTS adapter on 8088 and 8001, and direct HTTPS/WSS on 8443 when certificates exist in the configured TLS directory. Set `SPEAKMATE_TLS_DIR` before running the script to select a different certificate directory. Process IDs and logs are stored in `${XDG_STATE_HOME:-~/.local/state}/language-guru`. Stop and restart only signal processes started by the script.
+The script starts Fun-ASR on loopback port 8000, Qwen3-TTS on loopback port 8002, the TypeScript gateway and TTS adapter on 8088 and 8001, and direct HTTPS/WSS on 8443 when certificates exist in the configured TLS directory. Set `LANGGURU_TLS_DIR` before running the script to select a different certificate directory. Process IDs and logs are stored in `${XDG_STATE_HOME:-~/.local/state}/language-guru`. Stop and restart only signal processes started by the script.
 
 Open `http://localhost:8088` on the server for local development or run `npm run dev` for hot reload on localhost. Check `/health` for database and speech service availability. The API is designed for a trusted private network. Application login controls the UI. The business endpoints accept user identifiers directly, including history, deletion and database backup. Restrict network access to trusted devices.
 
@@ -72,17 +72,17 @@ scripts/tls.sh profile
 Use either the built-in TLS listener or Bifrost. For the built-in listener, set the following before starting the gateway.
 
 ```bash
-export SPEAKMATE_TLS_DIR="$HOME/.config/speakmate/tls"
-export SPEAKMATE_HOST=0.0.0.0
-export SPEAKMATE_CA_PROFILE="$SPEAKMATE_TLS_DIR/ca.mobileconfig"
+export LANGGURU_TLS_DIR="$HOME/.config/langguru/tls"
+export LANGGURU_HOST=0.0.0.0
+export LANGGURU_CA_PROFILE="$LANGGURU_TLS_DIR/ca.mobileconfig"
 npm run server
 ```
 
-For Bifrost, leave `SPEAKMATE_TLS_DIR` unset and run the proxy from the certificate directory. Edit `listen_addr` in the copied config to bind to the intended LAN or Tailscale interface. Both methods default to loopback. The proxy forwards the TLS entry on 8443 to the gateway on 8088 and TTS adapter on 8001. For remote access use the matching hostname in the certificate and connect over HTTPS/WSS.
+For Bifrost, leave `LANGGURU_TLS_DIR` unset and run the proxy from the certificate directory. Edit `listen_addr` in the copied config to bind to the intended LAN or Tailscale interface. Both methods default to loopback. The proxy forwards the TLS entry on 8443 to the gateway on 8088 and TTS adapter on 8001. For remote access use the matching hostname in the certificate and connect over HTTPS/WSS.
 
 ```bash
-cp scripts/bifrost.json "$HOME/.config/speakmate/tls/"
-cd "$HOME/.config/speakmate/tls"
+cp scripts/bifrost.json "$HOME/.config/langguru/tls/"
+cd "$HOME/.config/langguru/tls"
 ~/sources/Bifrost-Bridge/target/release/bifrost-bridge -c bifrost.json
 ```
 
@@ -92,14 +92,14 @@ The installed Bifrost binary on this machine has a Rustls provider conflict. A t
 let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 ```
 
-For a browser, import the root in the OS/browser trust store. On iOS, install the profile and enable full trust in Settings → General → About → Certificate Trust Settings. The optional `SPEAKMATE_CA_PROFILE` absolute path enables the profile link at `/api/ca.mobileconfig`.
+For a browser, import the root in the OS/browser trust store. On iOS, install the profile and enable full trust in Settings → General → About → Certificate Trust Settings. The optional `LANGGURU_CA_PROFILE` absolute path enables the profile link at `/api/ca.mobileconfig`.
 
 ## Native shell
 
 Copy the public certificate to `src-tauri/ca.pem` before building. Multiple PEM roots can be concatenated during a rotation. The shell uses these roots for its HTTPS and WSS clients. A build without a bundled root can compile but refuses native network requests. On the first connection failure, enter the HTTPS server origin and port.
 
 ```bash
-cp "$HOME/.config/speakmate/tls/ca.crt" src-tauri/ca.pem
+cp "$HOME/.config/langguru/tls/ca.crt" src-tauri/ca.pem
 npm run tauri -- dev
 ```
 

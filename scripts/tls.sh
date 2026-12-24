@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -eu
 umask 077
-dir="${SPEAKMATE_TLS_DIR:-$HOME/.config/speakmate/tls}"
+dir="${LANGGURU_TLS_DIR:-$HOME/.config/langguru/tls}"
 mkdir -p "$dir"
 cd "$dir"
 case "${1:-}" in
@@ -19,11 +19,11 @@ case "${1:-}" in
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>PayloadType</key><string>Configuration</string><key>PayloadVersion</key><integer>1</integer>
-<key>PayloadDisplayName</key><string>SpeakMate</string><key>PayloadUUID</key><string>$root_id</string>
+<key>PayloadDisplayName</key><string>LangGuru</string><key>PayloadUUID</key><string>$root_id</string>
 <key>PayloadIdentifier</key><string>com.languageguru.profile</string>
 <key>PayloadContent</key><array><dict>
 <key>PayloadType</key><string>com.apple.security.root</string><key>PayloadVersion</key><integer>1</integer>
-<key>PayloadDisplayName</key><string>SpeakMate Private CA</string><key>PayloadUUID</key><string>$payload_id</string>
+<key>PayloadDisplayName</key><string>LangGuru Private CA</string><key>PayloadUUID</key><string>$payload_id</string>
 <key>PayloadIdentifier</key><string>com.languageguru.root</string>
 <key>PayloadContent</key><data>$data</data></dict></array></dict></plist>
 PROFILE

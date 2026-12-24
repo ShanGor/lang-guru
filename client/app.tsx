@@ -508,7 +508,7 @@ function Studio({ user, meta, logout }: { user: User; meta: Meta; logout: () => 
         if (!confirm('确定永久删除所有学习记录、对话和复习任务吗？')) return
         await api('history' + query, undefined, 'DELETE')
         await refresh()
-      } else if (action === 'backup') await download('backup', 'speakmate.dump', 'POST')
+      } else if (action === 'backup') await download('backup', 'langguru.dump', 'POST')
       else await download('export' + query, 'history.json')
     } catch {
       setNotice('操作失败，请检查连接。')

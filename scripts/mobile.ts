@@ -1,23 +1,22 @@
 import { copyFile, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 const android = 'src-tauri/gen/android/app/src/main'
-const ios = 'src-tauri/gen/apple/SpeakMate_iOS/Info.plist'
+const ios = 'src-tauri/gen/apple/LangGuru_iOS/Info.plist'
 if (process.argv[2] === 'android') {
   const manifest = join(android, 'AndroidManifest.xml')
-  const content = await readFile(manifest, 'utf8')
-  if (!content.includes('android.permission.RECORD_AUDIO')) {
-    await writeFile(
-      manifest,
-      content.replace(
-        '<application',
-        '<uses-permission android:name="android.permission.RECORD_AUDIO"/>\n    <application',
-      ),
-    )
+  let content = await readFile(manifest, 'utf8')
+  // WebView requires both permissions even when the user has already granted microphone access.
+  for (const permission of ['android.permission.RECORD_AUDIO', 'android.permission.MODIFY_AUDIO_SETTINGS']) {
+    if (!content.includes(permission)) {
+      content = content.replace('<application', `<uses-permission android:name="${permission}"/>\n    <application`)
+    }
   }
-  await copyFile(
-    'src-tauri/android/CertificatePlugin.kt',
-    join(android, 'java/com/languageguru/speakmate/CertificatePlugin.kt'),
-  )
+  await writeFile(manifest, content)
+  const kotlin = join(android, 'java/com/languageguru/langguru')
+  for (const file of ['MainActivity.kt', 'CertificatePlugin.kt']) {
+    await copyFile(join('src-tauri/android', file), join(kotlin, file))
+  }
+  await copyFile('src-tauri/android/jackson.pro', join(android, '../../jackson.pro'))
 } else if (process.argv[2] === 'ios') {
   const content = await readFile(ios, 'utf8')
   if (!content.includes('NSMicrophoneUsageDescription')) {

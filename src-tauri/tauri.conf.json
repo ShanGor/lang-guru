@@ -1,10 +1,10 @@
 {
   "$schema":"https://schema.tauri.app/config/2",
-  "productName":"SpeakMate",
+  "productName":"LangGuru",
   "version":"1.0.0",
-  "identifier":"com.languageguru.speakmate",
+  "identifier":"com.languageguru.langguru",
   "build":{"beforeDevCommand":"npm run dev","beforeBuildCommand":"npm run build","devUrl":"http://localhost:5173","frontendDist":"../dist"},
-  "app":{"windows":[{"title":"SpeakMate","width":1160,"height":820,"minWidth":360,"minHeight":600}],
+  "app":{"windows":[{"title":"LangGuru","width":1160,"height":820,"minWidth":360,"minHeight":600}],
     "security":{"csp":"default-src 'self'; connect-src ipc: http://ipc.localhost; script-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:"}},
   "bundle":{"active":true,"targets":"all","icon":["icons/icon.png"]}
 }
