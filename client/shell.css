@@ -1,0 +1,49 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: #f8f7f3;
+  color: #262d39;
+  font-family:
+    Inter,
+    -apple-system,
+    BlinkMacSystemFont,
+    'PingFang SC',
+    'Microsoft YaHei',
+    sans-serif;
+}
+.gate {
+  max-width: 500px;
+  margin: 16vh auto;
+  padding: 32px;
+  overflow-wrap: anywhere;
+}
+.gate small {
+  white-space: pre-line;
+  color: #666;
+}
+.gate div {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 24px;
+}
+.gate input {
+  width: 100%;
+  padding: 13px;
+  border: 1px solid #ccc;
+  border-radius: 12px;
+}
+.gate button {
+  border: 0;
+  background: #fff;
+  color: #303139;
+  padding: 14px 20px;
+  border-radius: 12px;
+  cursor: pointer;
+}
+.gate button:first-of-type {
+  background: #e9603e;
+  color: white;
+}

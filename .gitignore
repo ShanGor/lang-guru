@@ -1,1 +1,12 @@
 /.idea/
+node_modules/
+dist/
+.env
+*.key
+*.pem
+*.crt
+*.p12
+*.dump
+/models/
+src-tauri/target/
+src-tauri/gen/

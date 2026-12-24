@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+repo="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+state="${XDG_STATE_HOME:-$HOME/.local/state}/language-guru"
+mkdir -p "$state"
+chmod 700 "$state"
+
+asr_dir="${FUNASR_DIR:-$HOME/ai/fun-asr}"
+tts_dir="${TTS_DIR:-$HOME/ai/tts}"
+tls_dir="${SPEAKMATE_TLS_DIR:-$HOME/.config/speakmate/tls}"
+
+usage() {
+  printf 'Usage: scripts/guru {start|stop|restart|status}\n'
+}
+
+pid_of() {
+  local name="$1" pid_file="$state/$1.pid" pid
+  [[ -f "$pid_file" ]] || return 1
+  IFS= read -r pid < "$pid_file" || return 1
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  kill -0 "$pid" 2>/dev/null || return 1
+  printf '%s\n' "$pid"
+}
+
+running_port() {
+  curl --silent --show-error --max-time 2 "http://127.0.0.1:$1/health" >/dev/null 2>&1
+}
+
+https_ready() {
+  curl --silent --show-error --max-time 2 --cacert "$tls_dir/ca.crt" \
+    --resolve sam-pc:8443:127.0.0.1 https://sam-pc:8443/health >/dev/null 2>&1
+}
+
+start_process() {
+  local name="$1" command="$2" pid_file="$state/$1.pid"
+  if pid_of "$name" >/dev/null; then
+    printf '%s already running\n' "$name"
+    return
+  fi
+  nohup setsid bash -lc "$command" >>"$state/$name.log" 2>&1 </dev/null &
+  printf '%s\n' "$!" > "$pid_file"
+  chmod 600 "$pid_file" "$state/$name.log"
+  printf 'Started %s\n' "$name"
+}
+
+wait_for() {
+  local label="$1" check="$2" attempt
+  for ((attempt=0; attempt<300; attempt++)); do
+    if "$check"; then
+      printf '%s is ready\n' "$label"
+      return 0
+    fi
+    sleep 1
+  done
+  printf '%s did not become ready. See %s\n' "$label" "$state"
+  return 1
+}
+
+stop_process() {
+  local name="$1" pid_file="$state/$1.pid" pid
+  if ! pid="$(pid_of "$name")"; then
+    rm -f "$pid_file"
+    return
+  fi
+  kill -TERM "$pid" 2>/dev/null || true
+  for ((attempt=0; attempt<30; attempt++)); do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 1
+  done
+  if kill -0 "$pid" 2>/dev/null; then
+    kill -KILL "$pid" 2>/dev/null || true
+  fi
+  rm -f "$pid_file"
+  printf 'Stopped %s\n' "$name"
+}
+
+stop_all() {
+  stop_process gateway
+  stop_process tts-model
+  stop_process asr
+}
+
+start_all() {
+  [[ -x "$asr_dir/scripts/start-funasr.sh" ]] || {
+    printf 'Fun-ASR launcher not found under %s\n' "$asr_dir" >&2
+    return 1
+  }
+  [[ -x "$tts_dir/run_online_server.sh" ]] || {
+    printf 'Qwen3-TTS launcher not found under %s\n' "$tts_dir" >&2
+    return 1
+  }
+  [[ -x "$repo/node_modules/.bin/tsx" ]] || {
+    printf 'Install project dependencies first with npm ci\n' >&2
+    return 1
+  }
+
+  if ! running_port 8000; then
+    start_process asr "cd '$asr_dir' && exec ./scripts/start-funasr.sh --host 127.0.0.1 --port 8000"
+  fi
+  wait_for 'Fun-ASR' running_port_8000
+
+  if ! running_port 8002; then
+    start_process tts-model "cd '$tts_dir' && exec env HOST=127.0.0.1 PORT=8002 ./run_online_server.sh"
+  fi
+  wait_for 'Qwen3-TTS' running_port_8002
+
+  local gateway_command="cd '$repo' && exec node --env-file-if-exists=.env --import tsx server/index.ts"
+  if [[ -s "$tls_dir/ca.crt" && -s "$tls_dir/server.crt" && -s "$tls_dir/server.key" ]]; then
+    gateway_command="cd '$repo' && exec env SPEAKMATE_HOST=0.0.0.0 SPEAKMATE_TLS_DIR='$tls_dir' node --env-file-if-exists=.env --import tsx server/index.ts"
+  fi
+  if pid_of gateway >/dev/null; then
+    if [[ -s "$tls_dir/ca.crt" && -s "$tls_dir/server.crt" && -s "$tls_dir/server.key" ]] && ! https_ready; then
+      stop_process gateway
+      start_process gateway "$gateway_command"
+    else
+      printf 'SpeakMate gateway already running\n'
+    fi
+  elif ! curl --silent --max-time 2 http://127.0.0.1:8088/health >/dev/null 2>&1; then
+    start_process gateway "$gateway_command"
+  else
+    printf 'SpeakMate gateway already running\n'
+  fi
+  wait_for 'SpeakMate gateway' gateway_ready
+
+  if [[ -s "$tls_dir/ca.crt" && -s "$tls_dir/server.crt" && -s "$tls_dir/server.key" ]]; then
+    wait_for 'SpeakMate HTTPS/WSS' https_ready
+  else
+    printf 'TLS certificates not found at %s. Gateway is available on 127.0.0.1:8088.\n' "$tls_dir"
+  fi
+  printf 'SpeakMate is ready. State and logs are in %s\n' "$state"
+}
+
+running_port_8000() { running_port 8000; }
+running_port_8002() { running_port 8002; }
+gateway_ready() { running_port 8001 && curl --silent --max-time 2 http://127.0.0.1:8088/health >/dev/null; }
+
+case "${1:-}" in
+  start)
+    export SPEAKMATE_ENTRY="$repo/server/index.ts"
+    start_all
+    ;;
+  stop)
+    stop_all
+    ;;
+  restart)
+    stop_all
+    export SPEAKMATE_ENTRY="$repo/server/index.ts"
+    start_all
+    ;;
+  status)
+    for name in asr tts-model gateway; do
+      if pid="$(pid_of "$name")"; then
+        printf '%-10s running (pid %s)\n' "$name" "$pid"
+      else
+        printf '%-10s stopped\n' "$name"
+      fi
+    done
+    ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac

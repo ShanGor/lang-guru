@@ -1,0 +1,14 @@
+{
+  "mode": "Reverse",
+  "listen_addr": "127.0.0.1:8443",
+  "certificate": "server.crt",
+  "private_key": "server.key",
+  "reverse_proxy_routes": [
+    {"id":"tts","target":"http://127.0.0.1:8001","priority":-1,
+      "predicates":[{"type":"Path","patterns":["/tts","/tts/**","/voices"]}]},
+    {"id":"gateway","target":"http://127.0.0.1:8088","priority":0,
+      "predicates":[{"type":"Path","patterns":["/**"]}]}
+  ],
+  "idle_timeout_secs": 600,
+  "monitoring":{"enabled":false}
+}

@@ -25,8 +25,8 @@
 
 ### 1.2 关键约束与既有服务事实
 
-- `~/ai/fun-asr`：FastAPI 服务，默认 `127.0.0.1:8000`，无鉴权；提供 `WS /ws`（PCM16 单声道 16kHz 输入，partial/final 输出）、`POST /v1/audio/transcriptions`、`GET /health`；默认 ASR 为 Fun-ASR-Nano-2512，含 VAD/说话人模型，GPU 占用需实测；
-- `~/ai/tts`：FastAPI 服务，默认 `127.0.0.1:8001`，无鉴权；提供 `POST /tts/stream`（句子级流式，响应头 `X-Sample-Rate: 24000`、`X-Format: pcm16le`）、`POST /tts`、`GET /health`、`GET /voices`；基于 Qwen3-TTS 1.7B，GPU 推理串行加锁，首句首音频约 1–2s（RTX 5080 实测 README 描述），不支持 token 级流式，仅句子级流水线；**已确认在 `tts_server.py` 补充取消接口**，用于打断时取消排队/生成中的请求；
+- `~/ai/fun-asr`：本地服务，默认 `127.0.0.1:8000`，无鉴权；提供 `WS /ws`（PCM16 单声道 16kHz 输入，partial/final 输出）、`POST /v1/audio/transcriptions`、`GET /health`；默认 ASR 为 Fun-ASR-Nano-2512，含 VAD/说话人模型，GPU 占用需实测；
+- `~/ai/tts`：本地服务，上游监听 `127.0.0.1:8002`，适配器监听 `127.0.0.1:8001`，无鉴权；提供 `POST /tts/stream`（句子级流式，响应头 `X-Sample-Rate: 24000`、`X-Format: pcm16le`）、`POST /tts`、`GET /health`、`GET /voices`；基于 Qwen3-TTS 1.7B，GPU 推理串行加锁，首句首音频约 1–2s（RTX 5080 实测 README 描述），支持分片流式输出；**已确认在 TypeScript TTS 适配器中提供取消接口**，用于打断时取消排队/生成中的请求；
 - 现有 Fun-ASR/TTS 默认只监听回环且无认证；按当前 MVP 口径：服务端在家庭 LAN/Tailscale 裸机运行，使用**私有 CA 签发的自签名 TLS**，不做接口级鉴权；对外统一经 Bifrost-Bridge TLS 入口（如 `:8443`）访问网关 `8088` 与 TTS `8001`（内部回环保持 HTTP）；如需客户端直连 8088/8001，则同样启用由该 CA 签发的 TLS；Fun-ASR `8000` 默认仅本机网关内部访问；不得映射到公网；
 - 百炼实时语音（ASR+LLM+TTS 一体）**不是 MVP 必需**：本地已有 ASR 与 TTS，引入云端实时语音会重复建设、上传音频并产生音频 Credits；仅作为后续可选实验/对比模式；
 - 文本 LLM 仍需保留（对话与纠错）：默认百炼文本模型，仅发送文本；如启用本地 Ollama 需与 ASR/TTS 竞争 16GB 显存，必须实测后再决定；
@@ -57,7 +57,7 @@ flowchart LR
     CLOUD["百炼文本模型 API<br/>(仅文本)"]
 
     subgraph Server["本机服务端（Linux + RTX 5080，裸机）"]
-        GW["网关/BFF<br/>FastAPI + WS<br/>:8088 会话编排"]
+        GW["网关/BFF<br/>TypeScript + WS<br/>:8088 会话编排"]
         ASR["Fun-ASR 服务<br/>127.0.0.1:8000<br/>WS /ws"]
         TTS["Qwen3-TTS 服务<br/>:8001<br/>POST /tts/stream + 取消接口"]
         GOP["GOP 发音评测<br/>CPU 旁路"]
@@ -113,7 +113,7 @@ flowchart LR
 | 3D 虚拟人 | Three.js + WebGL2 + VRM/glTF 资源 | 客户端渲染，骨骼/Blendshape 驱动，不依赖 WebGPU；低端机降级 |
 | 客户端音频 | 平台原生/Rust 插件优先（AVAudioEngine / AAudio / 平台音频 API），Web Audio 兜底 | 16k 采集、24k 播放、低延迟、AEC、路由与打断本地停播 |
 | 本地 VAD | 客户端轻量 VAD（WebRTC VAD/Silero/原生） | 负责端点检测与打断；服务端 Fun-ASR 亦自带 FSMN-VAD |
-| 服务端网关/BFF | Python FastAPI + WebSocket，内部监听 `:8088` | 复用现有 Python 生态；会话编排、限流、取消、DB 访问；MVP 不做接口鉴权；TLS 由 Bifrost 终止或服务自身启用 |
+| 服务端网关/BFF | TypeScript (Node.js + Express) + WebSocket，内部监听 `:8088` | 复用已有语音服务的网络接口；会话编排、限流、取消、DB 访问；MVP 不做接口鉴权；TLS 由 Bifrost 终止或服务自身启用 |
 | 客户端接入 | LAN / Tailscale + 自签名 TLS（HTTPS/WSS）；可选 Bifrost-Bridge 反向代理 | 默认访问 `https://<server>:8443` / `wss://<server>:8443/ws`（Bifrost TLS 终止）；客户端内置私有 CA 公钥证书校验服务器；手机 App 需登录鉴权 |
 | 反向代理 | 复用 `~/sources/Bifrost-Bridge` | TLS 终止（`private_key` + `certificate`）、HTTP 与 WebSocket 转发（同一监听端口）、Path/Host 谓词路由、路径前缀剥离 |
 | 远程接入 | Tailscale | 手机端加入 tailnet 后访问本机 TLS 入口；不做端口映射公网 |
@@ -152,7 +152,7 @@ flowchart LR
 - 用户说话时：客户端上传音频帧 → 网关转发 Fun-ASR `/ws`；收到 final 文本后调用文本 LLM（流式）；
 - LLM 输出按短句/短分句切分，**优先将第一个短分句送入 Qwen3-TTS `/tts/stream`**，边合成边下发，降低首音频延迟；
 - 下发 `tts.audio.start`（含 turnId、seq、采样率、格式）后跟二进制 PCM 帧；句子结束发 `tts.audio.end`；
-- 打断：客户端本地立即停播并发送 `interrupt`；网关取消该 `turnId` 的 LLM 流与 TTS 流：关闭到 TTS 的 HTTP 流并调用已确认补充的 `tts_server.py` 取消接口，停止排队/生成中的请求，丢弃后续分片；
+- 打断：客户端本地立即停播并发送 `interrupt`；网关取消该 `turnId` 的 LLM 流与 TTS 流：关闭到 TTS 的 HTTP 流并调用已确认补充的 TypeScript TTS 适配器的取消接口，停止排队/生成中的请求，丢弃后续分片；
 - 并发：现有 Qwen3-TTS 为 GPU 串行锁，同一时刻仅一个合成任务；MVP 单用户，网关做队列与取消优先级；多客户端时排队并前端提示；
 - 超时与降级：ASR/LLM/TTS 任一步失败返回明确错误事件；LLM 失败可降级为模板/本地 LLM；TTS 失败可先显示文本；断线重连后恢复会话状态；
 - 旁路：同一段用户音频并行送 GOP；用户文本送纠错；结果异步推送，不阻塞主链路。
@@ -172,8 +172,8 @@ flowchart LR
 - 内部地址：`http://127.0.0.1:8001/tts/stream`；对外经 Bifrost TLS 入口 `https://<server>:8443/tts/stream`（如直连 `:8001`，需为该端口启用同 CA 签发的 TLS）；服务接口不做鉴权；
 - 请求 JSON：`text`、`language`（如 `English`）、`requestId`（用于取消/幂等）、可选 `instruct`/voice 选择（结合 `GET /voices`）；
 - 响应：`X-Sample-Rate: 24000`、`X-Format: pcm16le`，按句返回 PCM 分片；
-- 注意：GPU 推理串行锁，一次只服务一个合成请求；模型不支持 token 级流式，首句首音频约 1–2s；
-- **取消接口（已同意补充到 `~/ai/tts/tts_server.py`）**：新增如 `POST /tts/cancel`（或 `POST /tts/requests/{requestId}/cancel`），按 `requestId` 取消排队中或生成中的任务；worker 在分片间检查停止标记；网关在 `interrupt` 时调用并同时关闭流，避免继续占用 GPU；
+- 注意：GPU 推理串行锁，一次只服务一个合成请求；模型按分片输出，首句首音频约 1–2s；
+- **取消接口（由 TypeScript TTS 适配器提供）**：新增如 `POST /tts/cancel`（或 `POST /tts/requests/{requestId}/cancel`），按 `requestId` 取消排队中或生成中的任务；适配器移除排队任务或关闭上游流，推理服务在分片间检查停止标记；网关在 `interrupt` 时调用并同时关闭流，避免继续占用 GPU；
 - 网关需实现：请求排队、取消、首分句优先、固定问候/示范句缓存、健康检查；
 - 口音/语速：需验证现有 `voices.json` 与 instruct 能否满足美式/英式与慢/正常/快语速，作为 M0/M1 验收项。
 
@@ -306,7 +306,7 @@ sequenceDiagram
 **TLS 终止方式**
 
 - 推荐由 Bifrost-Bridge 对外终止 TLS（`listen_addr` 如 `0.0.0.0:8443`，配置 `private_key` 与 `certificate`），经 HTTPS/WSS 转发到内部网关 `127.0.0.1:8088` 与 TTS `127.0.0.1:8001`（回环 HTTP）；
-- 若不使用 Bifrost，可在网关/TTS FastAPI 的 uvicorn 上配置 `ssl_certfile`/`ssl_keyfile`，使 8088/8001 直接提供 HTTPS/WSS；
+- 若不使用 Bifrost，可在网关和 TTS 适配器上配置 Node.js HTTPS 证书与私钥，使 8088/8001 直接提供 HTTPS/WSS；
 - 客户端所有 API/WS 请求统一走 TLS 入口，证书校验失败、过期、SAN 不匹配时拒绝连接并提示，不得静默降级为明文。
 
 **客户端信任实现与挑战**
@@ -586,7 +586,7 @@ type: 1=mic(上行 16kHz 单声道), 2=tts(下行 24kHz 单声道)
 |---|---|---|
 | Fun-ASR | `ws://127.0.0.1:8000/ws` | 上行 PCM16 单声道 16kHz；下行 partial/final 文本 |
 | Fun-ASR 健康 | `GET http://127.0.0.1:8000/health` | 状态检查 |
-| Qwen3-TTS（内部） | `POST http://127.0.0.1:8001/tts/stream` | JSON 请求（含 `requestId`）；响应 `X-Sample-Rate: 24000`、`X-Format: pcm16le`，句子级 PCM 分片 |
+| Qwen3-TTS（内部适配器） | `POST http://127.0.0.1:8001/tts/stream` | JSON 请求（含 `requestId`）；响应 `X-Sample-Rate: 24000`、`X-Format: pcm16le`，句子级 PCM 分片 |
 | Qwen3-TTS（对外） | `POST https://<server>:8443/tts/stream`（或启用 TLS 的 `:8001`） | 经 Bifrost TLS 终止；客户端校验私有 CA |
 | Qwen3-TTS 取消 | `POST http://127.0.0.1:8001/tts/cancel`（拟新增，对外经 TLS 入口） | JSON `{"requestId":"..."}`；取消排队中/生成中的请求；与关闭流双保险 |
 | Qwen3-TTS 健康/音色 | `GET /health`、`GET /voices` | 状态与音色列表 |
@@ -760,7 +760,7 @@ severity: L1 语义改变，L2 明显语法错误，L3 小问题。
 
 ## 13. 迭代计划
 
-1. **M0**：C/S 可行性验证——Tauri 2 三端音频/WebGL2 spike；私有 CA + 服务器叶子证书签发、Bifrost-Bridge TLS 终止（`:8443`）、客户端内置 CA 校验验证；服务端网关 `:8088` + PostgreSQL 表结构/迁移；Tailscale 与 Bifrost-Bridge 接入；`/api/meta`、`/api/version/check` 与本地强制升级页/Web 缓存回退原型；接入现有 Fun-ASR/Qwen3-TTS；`tts_server.py` 补充取消接口；实测延迟、显存与取消行为；
+1. **M0**：C/S 可行性验证——Tauri 2 三端音频/WebGL2 spike；私有 CA + 服务器叶子证书签发、Bifrost-Bridge TLS 终止（`:8443`）、客户端内置 CA 校验验证；服务端网关 `:8088` + PostgreSQL 表结构/迁移；Tailscale 与 Bifrost-Bridge 接入；`/api/meta`、`/api/version/check` 与本地强制升级页/Web 缓存回退原型；接入现有 Fun-ASR/Qwen3-TTS；TypeScript TTS 适配器补充取消接口；实测延迟、显存与取消行为；
 2. **M1**：本地语音对话闭环——客户端 VAD → Fun-ASR → 百炼文本 LLM → Qwen3-TTS → 客户端播放/字幕/虚拟人占位；打断链路与 TTS 取消；基本 App 登录；壳/Web/API 版本握手与强制升级联调；
 3. **M2**：GOP 发音评测旁路 + 单词/句子评分 + 客户端标红（结果写 PostgreSQL）；
 4. **M3**：后台文本纠错 + 卡片 + 复习队列；
@@ -774,7 +774,7 @@ severity: L1 语义改变，L2 明显语法错误，L3 小问题。
 
 - 本地链路实测首音频延迟能否稳定在 4s 内（LAN/Tailscale）？Qwen3-TTS 首句 1–2s 是主要瓶颈，仍需用首短分句/预热/缓存优化并记录分位值；
 - Fun-ASR（含 VAD/说话人）与 Qwen3-TTS 同时常驻 16GB 显存的真实占用是多少？是否还有空间运行本地 LLM？
-- `tts_server.py` 取消接口的实现细节：`/tts/stream` 增加 `requestId`，新增 `/tts/cancel`；需明确取消粒度（立即中止 vs 当前分片结束）、排队取消语义与串行锁释放；
+- TypeScript TTS 适配器的取消接口的实现细节：`/tts/stream` 增加 `requestId`，新增 `/tts/cancel`；需明确取消粒度（立即中止 vs 当前分片结束）、排队取消语义与串行锁释放；
 - Tauri 2 在 Android/iOS 上的麦克风采集延迟、回声消除、后台切换与 WebGL2 3D 性能是否满足要求？是否需要原生音频插件或按平台分别实现？
 - 现有 `voices.json` 与 Qwen3-TTS instruct 是否能提供可用的美式/英式音色与慢/正常/快语速控制？
 - GOP 引擎选型/授权/英文口音适配与严格度阈值需校准；
